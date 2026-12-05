@@ -93,6 +93,16 @@ func StartSpan(ctx context.Context, name string) (context.Context, *Span) {
 	return context.WithValue(ctx, spanKey, s), s
 }
 
+func (s *Span) Annotate(value string) {
+	if s == nil || !s.Sampled || s.finished {
+		return
+	}
+	s.Annotations = append(s.Annotations, Annotation{
+		Timestamp: time.Now(),
+		Value:     value,
+	})
+}
+
 func newTraceID() [16]byte {
 	var id [16]byte
 	for id == [16]byte{} {
