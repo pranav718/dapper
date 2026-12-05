@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	dapper "github.com/pranav718/dapple-implementation"
+	"github.com/pranav718/dapper"
 )
 
 func main() {
