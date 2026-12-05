@@ -105,3 +105,20 @@ func (c *Collector) drainLoop() {
 	defer close(c.done)
 	<-c.stop
 }
+
+func (c *Collector) popBatch() []Span {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.count == 0 {
+		return nil
+	}
+	n := min(c.count, c.batchSize)
+	batch := make([]Span, n)
+	for i := 0; i < n; i++ {
+		batch[i] = c.buf[c.head]
+		c.buf[c.head] = Span{}
+		c.head = (c.head + 1) % len(c.buf)
+	}
+	c.count -= n
+	return batch
+}
