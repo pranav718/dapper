@@ -1,6 +1,7 @@
 package dapper
 
 import (
+	"context"
 	"encoding/binary"
 	"math/rand/v2"
 	"time"
@@ -35,6 +36,40 @@ type SpanContext struct {
 	TraceID [16]byte
 	SpanID  [8]byte
 	Sampled bool
+}
+
+type ctxKey uint8
+
+const (
+	spanKey ctxKey = iota + 1
+	spanCtxKey
+)
+
+func WithSpanContext(ctx context.Context, sc SpanContext) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx = context.WithValue(ctx, spanKey, (*Span)(nil))
+	return context.WithValue(ctx, spanCtxKey, sc)
+}
+
+func SpanContextFromContext(ctx context.Context) (SpanContext, bool) {
+	if ctx == nil {
+		return SpanContext{}, false
+	}
+	if s, ok := ctx.Value(spanKey).(*Span); ok && s != nil {
+		return SpanContext{TraceID: s.TraceID, SpanID: s.SpanID, Sampled: s.Sampled}, true
+	}
+	sc, ok := ctx.Value(spanCtxKey).(SpanContext)
+	return sc, ok
+}
+
+func SpanFromContext(ctx context.Context) (*Span, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	s, ok := ctx.Value(spanKey).(*Span)
+	return s, ok && s != nil
 }
 
 func newTraceID() [16]byte {
