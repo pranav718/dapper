@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"math/rand/v2"
+	"slices"
 	"time"
 )
 
@@ -101,6 +102,20 @@ func (s *Span) Annotate(value string) {
 		Timestamp: time.Now(),
 		Value:     value,
 	})
+}
+
+func (s *Span) Finish() {
+	if s == nil || s.finished {
+		return
+	}
+	s.finished = true
+	s.Duration = time.Since(s.StartTime)
+	if s.Sampled && s.onFinish != nil {
+		snap := *s
+		snap.Annotations = slices.Clone(s.Annotations)
+		snap.onFinish = nil
+		s.onFinish(snap)
+	}
 }
 
 func newTraceID() [16]byte {
