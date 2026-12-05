@@ -82,3 +82,18 @@ func (s *AdaptiveSampler) advanceLocked(t time.Time) {
 	}
 	s.lastTick = tick
 }
+
+func (s *AdaptiveSampler) updateRateLocked(t time.Time) {
+	if s.targetPerSec <= 0 {
+		s.rate = 0
+		return
+	}
+	if s.total <= 0 {
+		s.rate = 1.0
+		return
+	}
+	elapsed := min(max(t.Sub(s.startTime), s.bucketDur), s.window)
+	// Scale sampling probability inversely with sliding-window request rate to stay near budget.
+	reqPerSec := float64(s.total) / elapsed.Seconds()
+	s.rate = min(max(s.targetPerSec/reqPerSec, 1e-4), 1.0)
+}
