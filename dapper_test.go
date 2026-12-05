@@ -172,3 +172,27 @@ func TestHTTPMiddlewarePropagation(t *testing.T) {
 		t.Fatalf("unexpected downstream span name: %q", downstream.Name)
 	}
 }
+
+func TestUniformSampler(t *testing.T) {
+	never := NewUniformSampler(0)
+	always := NewUniformSampler(1)
+	for i := 0; i < 50; i++ {
+		if never.ShouldSample() {
+			t.Fatal("expected NewUniformSampler(0) never to sample")
+		}
+		if !always.ShouldSample() {
+			t.Fatal("expected NewUniformSampler(1) always to sample")
+		}
+	}
+
+	quarter := NewUniformSampler(4)
+	sampled := 0
+	for i := 0; i < 2000; i++ {
+		if quarter.ShouldSample() {
+			sampled++
+		}
+	}
+	if sampled < 350 || sampled > 650 {
+		t.Fatalf("expected ~500 sampled out of 2000 for 1-in-4, got %d", sampled)
+	}
+}
