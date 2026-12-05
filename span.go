@@ -159,6 +159,22 @@ func Extract(h http.Header) (SpanContext, bool) {
 	return sc, true
 }
 
+func HTTPMiddleware(service string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if sc, ok := Extract(r.Header); ok {
+			ctx = WithSpanContext(ctx, sc)
+		}
+		name := r.Method + " " + r.URL.Path
+		if service != "" {
+			name = service + " " + name
+		}
+		ctx, span := StartSpan(ctx, name)
+		defer span.Finish()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 func decodeHexID(raw string, dst []byte) bool {
 	if len(raw) != len(dst)*2 {
 		return false
