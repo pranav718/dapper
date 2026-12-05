@@ -62,3 +62,23 @@ func NewAdaptiveSampler(targetPerSec float64, window time.Duration) *AdaptiveSam
 		now:          time.Now,
 	}
 }
+
+func (s *AdaptiveSampler) advanceLocked(t time.Time) {
+	tick := int64(t.Sub(s.startTime) / s.bucketDur)
+	if tick <= s.lastTick {
+		return
+	}
+	n := int64(len(s.buckets))
+	delta := tick - s.lastTick
+	if delta >= n {
+		clear(s.buckets)
+		s.total = 0
+	} else {
+		for i := int64(1); i <= delta; i++ {
+			idx := (s.lastTick + i) % n
+			s.total -= s.buckets[idx]
+			s.buckets[idx] = 0
+		}
+	}
+	s.lastTick = tick
+}
