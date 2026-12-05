@@ -14,12 +14,32 @@ import (
 func main() {
 	var sink dapper.MemorySink
 	col := dapper.NewCollector(512, 16, 20*time.Millisecond, sink.Record)
-	defer col.Close()
-	_ = dapper.NewAdaptiveSampler(30, 500*time.Millisecond)
-	_ = &http.Client{
+	sampler := dapper.NewAdaptiveSampler(30, 500*time.Millisecond)
+
+	client := &http.Client{
 		Transport: &http.Transport{MaxIdleConnsPerHost: 64},
 		Timeout:   5 * time.Second,
 	}
+
+	inventoryAddr, stopInventory := startService("inventory", &dapper.Tracer{Collector: col}, func(w http.ResponseWriter, r *http.Request) {
+		_, dbSpan := dapper.StartSpan(r.Context(), "inventory.db.lock")
+		dbSpan.Annotate("sku=widget-9")
+		time.Sleep(time.Millisecond)
+		dbSpan.Finish()
+		w.WriteHeader(http.StatusOK)
+	})
+	defer stopInventory()
+
+	authAddr, stopAuth := startService("auth", &dapper.Tracer{Collector: col},
+		forwardHandler("token=ok", "http://"+inventoryAddr+"/reserve", client))
+	defer stopAuth()
+
+	gatewayAddr, stopGateway := startService("gateway", &dapper.Tracer{Sampler: sampler, Collector: col},
+		forwardHandler("client=web", "http://"+authAddr+"/verify", client))
+	defer stopGateway()
+
+	_ = gatewayAddr
+	col.Close()
 }
 
 func startService(name string, tracer *dapper.Tracer, fn http.HandlerFunc) (string, func()) {
