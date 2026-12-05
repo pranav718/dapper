@@ -104,6 +104,9 @@ func StartSpan(ctx context.Context, name string) (context.Context, *Span) {
 	} else {
 		s.TraceID = newTraceID()
 		s.Sampled = true
+		if t, ok := ctx.Value(tracerKey).(*Tracer); ok && t != nil && t.Sampler != nil {
+			s.Sampled = t.Sampler.ShouldSample()
+		}
 	}
 	return context.WithValue(ctx, spanKey, s), s
 }
