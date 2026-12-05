@@ -2,6 +2,7 @@ package dapper
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -87,5 +88,39 @@ func TestChildSpanSamplingInheritance(t *testing.T) {
 		}
 		grandChild.Finish()
 		child.Finish()
+	}
+}
+
+func TestHTTPHeaderRoundTrip(t *testing.T) {
+	for _, sampled := range []bool{true, false} {
+		orig := SpanContext{
+			TraceID: [16]byte{0xaa, 0xbb, 0xcc, 0xdd, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
+			SpanID:  [8]byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88},
+			Sampled: sampled,
+		}
+		h := make(http.Header)
+		Inject(WithSpanContext(context.Background(), orig), h)
+
+		got, ok := Extract(h)
+		if !ok {
+			t.Fatalf("Extract failed for headers %v", h)
+		}
+		if got != orig {
+			t.Fatalf("round-trip mismatch: got %+v want %+v", got, orig)
+		}
+	}
+
+	invalidHeaders := []http.Header{
+		nil,
+		{},
+		{HeaderTraceID: {"bad"}, HeaderSpanID: {"0102030405060708"}, HeaderSampled: {"1"}},
+		{HeaderTraceID: {"00000000000000000000000000000000"}, HeaderSpanID: {"0102030405060708"}, HeaderSampled: {"1"}},
+		{HeaderTraceID: {"0102030405060708090a0b0c0d0e0f10"}, HeaderSpanID: {"0000000000000000"}, HeaderSampled: {"1"}},
+		{HeaderTraceID: {"0102030405060708090a0b0c0d0e0f10"}, HeaderSpanID: {"0102030405060708"}, HeaderSampled: {"maybe"}},
+	}
+	for i, h := range invalidHeaders {
+		if _, ok := Extract(h); ok {
+			t.Fatalf("case %d: expected Extract to reject invalid headers %v", i, h)
+		}
 	}
 }
