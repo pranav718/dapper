@@ -1,6 +1,10 @@
 package dapper
 
-import "math/rand/v2"
+import (
+	"math/rand/v2"
+	"sync"
+	"time"
+)
 
 type Sampler interface {
 	ShouldSample() bool
@@ -22,4 +26,39 @@ func (s *UniformSampler) ShouldSample() bool {
 		return true
 	}
 	return rand.IntN(s.everyN) == 0
+}
+
+type AdaptiveSampler struct {
+	mu           sync.Mutex
+	targetPerSec float64
+	window       time.Duration
+	bucketDur    time.Duration
+	buckets      []int64
+	total        int64
+	startTime    time.Time
+	lastTick     int64
+	rate         float64
+	now          func() time.Time
+}
+
+func NewAdaptiveSampler(targetPerSec float64, window time.Duration) *AdaptiveSampler {
+	if window <= 0 {
+		window = time.Second
+	}
+	const numBuckets = 10
+	bucketDur := max(window/numBuckets, time.Millisecond)
+	window = bucketDur * numBuckets
+	rate := 1.0
+	if targetPerSec <= 0 {
+		rate = 0
+	}
+	return &AdaptiveSampler{
+		targetPerSec: targetPerSec,
+		window:       window,
+		bucketDur:    bucketDur,
+		buckets:      make([]int64, numBuckets),
+		startTime:    time.Now(),
+		rate:         rate,
+		now:          time.Now,
+	}
 }
