@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -140,7 +141,29 @@ func printSampleTrace(traces map[[16]byte][]dapper.Span) {
 			})
 		}
 		fmt.Printf("Trace %s (%d spans)\n", hex.EncodeToString(id[:]), len(spans))
+		printNode(children, [8]byte{}, "")
 		return
 	}
 	fmt.Println("(no complete trace captured)")
+}
+
+func printNode(children map[[8]byte][]dapper.Span, parentID [8]byte, indent string) {
+	list := children[parentID]
+	for i, sp := range list {
+		last := i == len(list)-1
+		branch, nextIndent := "|- ", indent+"|  "
+		if last {
+			branch, nextIndent = "+- ", indent+"   "
+		}
+		notes := ""
+		if len(sp.Annotations) > 0 {
+			vals := make([]string, len(sp.Annotations))
+			for j, a := range sp.Annotations {
+				vals[j] = a.Value
+			}
+			notes = " [" + strings.Join(vals, ", ") + "]"
+		}
+		fmt.Printf("%s%s%s (%s)%s\n", indent, branch, sp.Name, sp.Duration.Round(10*time.Microsecond), notes)
+		printNode(children, sp.SpanID, nextIndent)
+	}
 }
