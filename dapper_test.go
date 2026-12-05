@@ -295,3 +295,96 @@ func TestAdaptiveSamplerThrottling(t *testing.T) {
 		t.Fatalf("expected adaptive sampler to keep burst far below 2000, sampled %d", n)
 	}
 }
+
+func TestRingCollectorNonBlockingDrops(t *testing.T) {
+	started := make(chan struct{})
+	gate := make(chan struct{})
+	var once sync.Once
+	var sink MemorySink
+
+	col := NewCollector(8, 2, 10*time.Millisecond, func(batch []Span) {
+		once.Do(func() {
+			close(started)
+			<-gate
+		})
+		sink.Record(batch)
+	})
+
+	col.Push(Span{Name: "warm-1"})
+	col.Push(Span{Name: "warm-2"})
+	<-started
+
+	donePush := make(chan struct{})
+	go func() {
+		defer close(donePush)
+		for i := 0; i < 20; i++ {
+			col.Push(Span{Name: "burst"})
+		}
+	}()
+
+	select {
+	case <-donePush:
+	case <-time.After(time.Second):
+		close(gate)
+		t.Fatal("Push blocked while sink was stalled")
+	}
+
+	if got := col.Dropped(); got != 12 {
+		close(gate)
+		t.Fatalf("expected 12 dropped spans while buffer full, got %d", got)
+	}
+
+	close(gate)
+	col.Close()
+	col.Close()
+
+	if col.Push(Span{Name: "after-close"}) {
+		t.Fatal("expected Push after Close to return false")
+	}
+	if got := col.Dropped(); got != 13 {
+		t.Fatalf("expected Dropped=13 after post-close push, got %d", got)
+	}
+	if got := col.Collected(); got != 10 {
+		t.Fatalf("expected Collected=10 (2 initial + 8 buffered), got %d", got)
+	}
+	if len(sink.Spans()) != 10 {
+		t.Fatalf("expected 10 spans in sink, got %d", len(sink.Spans()))
+	}
+}
+
+func TestCollectorEndToEndWithTracer(t *testing.T) {
+	var sink MemorySink
+	col := NewCollector(64, 4, 10*time.Millisecond, sink.Record)
+	sampledTracer := &Tracer{Sampler: NewUniformSampler(1), Collector: col}
+	unsampledTracer := &Tracer{Sampler: NewUniformSampler(0), Collector: col}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, root := sampledTracer.StartSpan(context.Background(), "root-on")
+			_, child := StartSpan(ctx, "child-on")
+			child.Annotate("ok")
+			child.Finish()
+			root.Finish()
+
+			uctx, uroot := unsampledTracer.StartSpan(context.Background(), "root-off")
+			_, uchild := StartSpan(uctx, "child-off")
+			uchild.Finish()
+			uroot.Finish()
+		}()
+	}
+	wg.Wait()
+	col.Close()
+
+	spans := sink.Spans()
+	if len(spans) != 12 {
+		t.Fatalf("expected 12 sampled spans (6 roots + 6 children), got %d", len(spans))
+	}
+	for _, sp := range spans {
+		if !sp.Sampled {
+			t.Fatalf("unexpected unsampled span collected: %+v", sp)
+		}
+	}
+}

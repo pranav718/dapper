@@ -50,7 +50,8 @@ const (
 )
 
 type Tracer struct {
-	Sampler Sampler
+	Sampler   Sampler
+	Collector *Collector
 }
 
 func WithTracer(ctx context.Context, t *Tracer) context.Context {
@@ -114,6 +115,7 @@ func StartSpan(ctx context.Context, name string) (context.Context, *Span) {
 		Name:      name,
 		StartTime: time.Now(),
 	}
+	t, _ := ctx.Value(tracerKey).(*Tracer)
 	// Head-based sampling: child spans obey the parent's decision to prevent partial traces.
 	if parent, ok := SpanContextFromContext(ctx); ok {
 		s.TraceID = parent.TraceID
@@ -122,9 +124,13 @@ func StartSpan(ctx context.Context, name string) (context.Context, *Span) {
 	} else {
 		s.TraceID = newTraceID()
 		s.Sampled = true
-		if t, ok := ctx.Value(tracerKey).(*Tracer); ok && t != nil && t.Sampler != nil {
+		if t != nil && t.Sampler != nil {
 			s.Sampled = t.Sampler.ShouldSample()
 		}
+	}
+	if t != nil && t.Collector != nil {
+		col := t.Collector
+		s.onFinish = func(sp Span) { col.Push(sp) }
 	}
 	return context.WithValue(ctx, spanKey, s), s
 }
