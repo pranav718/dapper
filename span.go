@@ -137,6 +137,36 @@ func Inject(ctx context.Context, h http.Header) {
 	}
 }
 
+func Extract(h http.Header) (SpanContext, bool) {
+	if h == nil {
+		return SpanContext{}, false
+	}
+	var sc SpanContext
+	if !decodeHexID(h.Get(HeaderTraceID), sc.TraceID[:]) || sc.TraceID == [16]byte{} {
+		return SpanContext{}, false
+	}
+	if !decodeHexID(h.Get(HeaderSpanID), sc.SpanID[:]) || sc.SpanID == [8]byte{} {
+		return SpanContext{}, false
+	}
+	switch h.Get(HeaderSampled) {
+	case "1", "true":
+		sc.Sampled = true
+	case "0", "false":
+		sc.Sampled = false
+	default:
+		return SpanContext{}, false
+	}
+	return sc, true
+}
+
+func decodeHexID(raw string, dst []byte) bool {
+	if len(raw) != len(dst)*2 {
+		return false
+	}
+	_, err := hex.Decode(dst, []byte(raw))
+	return err == nil
+}
+
 func newTraceID() [16]byte {
 	var id [16]byte
 	for id == [16]byte{} {
