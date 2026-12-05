@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -242,5 +243,55 @@ func TestTracerHeadSamplingInheritance(t *testing.T) {
 		}
 		localChild.Finish()
 		root.Finish()
+	}
+}
+
+func TestAdaptiveSamplerThrottling(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s := NewAdaptiveSampler(50, time.Second)
+	s.now = func() time.Time { return now }
+	s.startTime = now
+
+	for i := 0; i < 20; i++ {
+		s.ShouldSample()
+		now = now.Add(40 * time.Millisecond)
+	}
+	if s.Rate() != 1.0 {
+		t.Fatalf("expected full rate under budget, got %.4f", s.Rate())
+	}
+
+	for i := 0; i < 500; i++ {
+		s.ShouldSample()
+		now = now.Add(2 * time.Millisecond)
+	}
+	if r := s.Rate(); r >= 0.25 {
+		t.Fatalf("expected throttled rate under 500 req/s spike, got %.4f", r)
+	}
+
+	now = now.Add(1200 * time.Millisecond)
+	if r := s.Rate(); r != 1.0 {
+		t.Fatalf("expected rate recovery after quiet window, got %.4f", r)
+	}
+
+	live := NewAdaptiveSampler(50, 200*time.Millisecond)
+	var sampled atomic.Int64
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 250; i++ {
+				if live.ShouldSample() {
+					sampled.Add(1)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if r := live.Rate(); r >= 0.25 {
+		t.Fatalf("expected concurrent burst to throttle rate, got %.4f", r)
+	}
+	if n := sampled.Load(); n >= 400 {
+		t.Fatalf("expected adaptive sampler to keep burst far below 2000, sampled %d", n)
 	}
 }
