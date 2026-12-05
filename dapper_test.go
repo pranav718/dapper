@@ -351,3 +351,40 @@ func TestRingCollectorNonBlockingDrops(t *testing.T) {
 		t.Fatalf("expected 10 spans in sink, got %d", len(sink.Spans()))
 	}
 }
+
+func TestCollectorEndToEndWithTracer(t *testing.T) {
+	var sink MemorySink
+	col := NewCollector(64, 4, 10*time.Millisecond, sink.Record)
+	sampledTracer := &Tracer{Sampler: NewUniformSampler(1), Collector: col}
+	unsampledTracer := &Tracer{Sampler: NewUniformSampler(0), Collector: col}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, root := sampledTracer.StartSpan(context.Background(), "root-on")
+			_, child := StartSpan(ctx, "child-on")
+			child.Annotate("ok")
+			child.Finish()
+			root.Finish()
+
+			uctx, uroot := unsampledTracer.StartSpan(context.Background(), "root-off")
+			_, uchild := StartSpan(uctx, "child-off")
+			uchild.Finish()
+			uroot.Finish()
+		}()
+	}
+	wg.Wait()
+	col.Close()
+
+	spans := sink.Spans()
+	if len(spans) != 12 {
+		t.Fatalf("expected 12 sampled spans (6 roots + 6 children), got %d", len(spans))
+	}
+	for _, sp := range spans {
+		if !sp.Sampled {
+			t.Fatalf("unexpected unsampled span collected: %+v", sp)
+		}
+	}
+}
