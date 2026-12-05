@@ -63,6 +63,34 @@ func NewAdaptiveSampler(targetPerSec float64, window time.Duration) *AdaptiveSam
 	}
 }
 
+func (s *AdaptiveSampler) ShouldSample() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	t := s.now()
+	s.advanceLocked(t)
+	s.buckets[s.lastTick%int64(len(s.buckets))]++
+	s.total++
+	s.updateRateLocked(t)
+	rate := s.rate
+	s.mu.Unlock()
+
+	return rate >= 1.0 || (rate > 0 && rand.Float64() < rate)
+}
+
+func (s *AdaptiveSampler) Rate() float64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.now()
+	s.advanceLocked(t)
+	s.updateRateLocked(t)
+	return s.rate
+}
+
 func (s *AdaptiveSampler) advanceLocked(t time.Time) {
 	tick := int64(t.Sub(s.startTime) / s.bucketDur)
 	if tick <= s.lastTick {
