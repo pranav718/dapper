@@ -60,6 +60,24 @@ func WithTracer(ctx context.Context, t *Tracer) context.Context {
 	return context.WithValue(ctx, tracerKey, t)
 }
 
+func (t *Tracer) StartSpan(ctx context.Context, name string) (context.Context, *Span) {
+	if t != nil {
+		ctx = WithTracer(ctx, t)
+	}
+	return StartSpan(ctx, name)
+}
+
+func (t *Tracer) HTTPMiddleware(service string, next http.Handler) http.Handler {
+	h := HTTPMiddleware(service, next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if t != nil {
+			ctx = WithTracer(ctx, t)
+		}
+		h.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 func WithSpanContext(ctx context.Context, sc SpanContext) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
