@@ -72,6 +72,20 @@ func (c *Collector) Push(s Span) bool {
 	return true
 }
 
+func (c *Collector) Dropped() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.dropped.Load()
+}
+
+func (c *Collector) Collected() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.collected.Load()
+}
+
 func (c *Collector) drainLoop() {
 	defer close(c.done)
 	<-c.stop
