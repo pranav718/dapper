@@ -196,3 +196,51 @@ func TestUniformSampler(t *testing.T) {
 		t.Fatalf("expected ~500 sampled out of 2000 for 1-in-4, got %d", sampled)
 	}
 }
+
+func TestTracerHeadSamplingInheritance(t *testing.T) {
+	for _, rootOn := range []bool{false, true} {
+		rootN, downstreamN := 0, 1
+		if rootOn {
+			rootN, downstreamN = 1, 0
+		}
+		rootTracer := &Tracer{Sampler: NewUniformSampler(rootN)}
+		downstreamTracer := &Tracer{Sampler: NewUniformSampler(downstreamN)}
+
+		var downstreamSampled bool
+		srv := httptest.NewServer(downstreamTracer.HTTPMiddleware("inventory", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s, ok := SpanFromContext(r.Context())
+			if !ok {
+				t.Error("expected span in downstream context")
+				return
+			}
+			downstreamSampled = s.Sampled
+			w.WriteHeader(http.StatusOK)
+		})))
+
+		ctx, root := rootTracer.StartSpan(context.Background(), "gateway")
+		_, localChild := StartSpan(ctx, "gateway.validate")
+		if root.Sampled != rootOn || localChild.Sampled != rootOn {
+			t.Fatalf("local span mismatch: root=%v child=%v want=%v", root.Sampled, localChild.Sampled, rootOn)
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/reserve", nil)
+		if err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		Inject(ctx, req.Header)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		srv.Close()
+
+		if downstreamSampled != rootOn {
+			t.Fatalf("downstream re-sampled instead of inheriting root=%v", rootOn)
+		}
+		localChild.Finish()
+		root.Finish()
+	}
+}
