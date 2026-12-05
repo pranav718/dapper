@@ -1,6 +1,7 @@
 package dapper
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -146,4 +147,21 @@ func (c *Collector) popBatch() []Span {
 	}
 	c.count -= n
 	return batch
+}
+
+type MemorySink struct {
+	mu    sync.Mutex
+	spans []Span
+}
+
+func (m *MemorySink) Record(batch []Span) {
+	m.mu.Lock()
+	m.spans = append(m.spans, batch...)
+	m.mu.Unlock()
+}
+
+func (m *MemorySink) Spans() []Span {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.spans)
 }
