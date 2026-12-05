@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -170,5 +171,127 @@ func TestHTTPMiddlewarePropagation(t *testing.T) {
 	}
 	if downstream.Name != "auth GET /verify" {
 		t.Fatalf("unexpected downstream span name: %q", downstream.Name)
+	}
+}
+
+func TestUniformSampler(t *testing.T) {
+	never := NewUniformSampler(0)
+	always := NewUniformSampler(1)
+	for i := 0; i < 50; i++ {
+		if never.ShouldSample() {
+			t.Fatal("expected NewUniformSampler(0) never to sample")
+		}
+		if !always.ShouldSample() {
+			t.Fatal("expected NewUniformSampler(1) always to sample")
+		}
+	}
+
+	quarter := NewUniformSampler(4)
+	sampled := 0
+	for i := 0; i < 2000; i++ {
+		if quarter.ShouldSample() {
+			sampled++
+		}
+	}
+	if sampled < 350 || sampled > 650 {
+		t.Fatalf("expected ~500 sampled out of 2000 for 1-in-4, got %d", sampled)
+	}
+}
+
+func TestTracerHeadSamplingInheritance(t *testing.T) {
+	for _, rootOn := range []bool{false, true} {
+		rootN, downstreamN := 0, 1
+		if rootOn {
+			rootN, downstreamN = 1, 0
+		}
+		rootTracer := &Tracer{Sampler: NewUniformSampler(rootN)}
+		downstreamTracer := &Tracer{Sampler: NewUniformSampler(downstreamN)}
+
+		var downstreamSampled bool
+		srv := httptest.NewServer(downstreamTracer.HTTPMiddleware("inventory", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s, ok := SpanFromContext(r.Context())
+			if !ok {
+				t.Error("expected span in downstream context")
+				return
+			}
+			downstreamSampled = s.Sampled
+			w.WriteHeader(http.StatusOK)
+		})))
+
+		ctx, root := rootTracer.StartSpan(context.Background(), "gateway")
+		_, localChild := StartSpan(ctx, "gateway.validate")
+		if root.Sampled != rootOn || localChild.Sampled != rootOn {
+			t.Fatalf("local span mismatch: root=%v child=%v want=%v", root.Sampled, localChild.Sampled, rootOn)
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/reserve", nil)
+		if err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		Inject(ctx, req.Header)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		srv.Close()
+
+		if downstreamSampled != rootOn {
+			t.Fatalf("downstream re-sampled instead of inheriting root=%v", rootOn)
+		}
+		localChild.Finish()
+		root.Finish()
+	}
+}
+
+func TestAdaptiveSamplerThrottling(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s := NewAdaptiveSampler(50, time.Second)
+	s.now = func() time.Time { return now }
+	s.startTime = now
+
+	for i := 0; i < 20; i++ {
+		s.ShouldSample()
+		now = now.Add(40 * time.Millisecond)
+	}
+	if s.Rate() != 1.0 {
+		t.Fatalf("expected full rate under budget, got %.4f", s.Rate())
+	}
+
+	for i := 0; i < 500; i++ {
+		s.ShouldSample()
+		now = now.Add(2 * time.Millisecond)
+	}
+	if r := s.Rate(); r >= 0.25 {
+		t.Fatalf("expected throttled rate under 500 req/s spike, got %.4f", r)
+	}
+
+	now = now.Add(1200 * time.Millisecond)
+	if r := s.Rate(); r != 1.0 {
+		t.Fatalf("expected rate recovery after quiet window, got %.4f", r)
+	}
+
+	live := NewAdaptiveSampler(50, 200*time.Millisecond)
+	var sampled atomic.Int64
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 250; i++ {
+				if live.ShouldSample() {
+					sampled.Add(1)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if r := live.Rate(); r >= 0.25 {
+		t.Fatalf("expected concurrent burst to throttle rate, got %.4f", r)
+	}
+	if n := sampled.Load(); n >= 400 {
+		t.Fatalf("expected adaptive sampler to keep burst far below 2000, sampled %d", n)
 	}
 }
