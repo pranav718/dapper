@@ -73,7 +73,19 @@ func main() {
 	time.Sleep(550 * time.Millisecond)
 	recoveredRate := sampler.Rate()
 	col.Close()
-	_, _, _ = normalRate, spikeRate, recoveredRate
+
+	spans := sink.Spans()
+	traces := groupTraces(spans)
+	fmt.Println("=== Sampled Trace Tree ===")
+	printSampleTrace(traces)
+
+	fmt.Println("\n=== Summary Stats ===")
+	fmt.Printf("Total requests:   %d (%d normal + %d spike)\n", normalReqs+spikeReqs, normalReqs, spikeReqs)
+	fmt.Printf("Sampled traces:   %d\n", len(traces))
+	fmt.Printf("Collected spans:  %d\n", col.Collected())
+	fmt.Printf("Dropped spans:    %d\n", col.Dropped())
+	fmt.Printf("Adaptive rate:    normal=%.1f%% -> spike=%.1f%% -> recovered=%.1f%%\n",
+		normalRate*100, spikeRate*100, recoveredRate*100)
 }
 
 func startService(name string, tracer *dapper.Tracer, fn http.HandlerFunc) (string, func()) {
