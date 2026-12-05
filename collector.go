@@ -86,6 +86,21 @@ func (c *Collector) Collected() int64 {
 	return c.collected.Load()
 }
 
+func (c *Collector) Close() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	alreadyClosed := c.closed
+	c.closed = true
+	c.mu.Unlock()
+
+	if !alreadyClosed {
+		close(c.stop)
+	}
+	<-c.done
+}
+
 func (c *Collector) drainLoop() {
 	defer close(c.done)
 	<-c.stop
