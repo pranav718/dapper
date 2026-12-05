@@ -3,7 +3,9 @@ package dapper
 import (
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"math/rand/v2"
+	"net/http"
 	"slices"
 	"time"
 )
@@ -115,6 +117,23 @@ func (s *Span) Finish() {
 		snap.Annotations = slices.Clone(s.Annotations)
 		snap.onFinish = nil
 		s.onFinish(snap)
+	}
+}
+
+func Inject(ctx context.Context, h http.Header) {
+	if h == nil {
+		return
+	}
+	sc, ok := SpanContextFromContext(ctx)
+	if !ok {
+		return
+	}
+	h.Set(HeaderTraceID, hex.EncodeToString(sc.TraceID[:]))
+	h.Set(HeaderSpanID, hex.EncodeToString(sc.SpanID[:]))
+	if sc.Sampled {
+		h.Set(HeaderSampled, "1")
+	} else {
+		h.Set(HeaderSampled, "0")
 	}
 }
 
