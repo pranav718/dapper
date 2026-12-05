@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -33,4 +34,32 @@ func startService(name string, tracer *dapper.Tracer, fn http.HandlerFunc) (stri
 		}
 	}()
 	return ln.Addr().String(), func() { _ = srv.Shutdown(context.Background()) }
+}
+
+func forwardHandler(note, nextURL string, client *http.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s, ok := dapper.SpanFromContext(r.Context()); ok && note != "" {
+			s.Annotate(note)
+		}
+		if err := callHTTP(r.Context(), client, http.MethodPost, nextURL); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+func callHTTP(ctx context.Context, client *http.Client, method, url string) error {
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
+	if err != nil {
+		return err
+	}
+	dapper.Inject(ctx, req.Header)
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return nil
 }
