@@ -1,6 +1,10 @@
 package dapper
 
-import "time"
+import (
+	"encoding/binary"
+	"math/rand/v2"
+	"time"
+)
 
 const (
 	HeaderTraceID = "X-Dapper-Trace-Id"
@@ -31,4 +35,21 @@ type SpanContext struct {
 	TraceID [16]byte
 	SpanID  [8]byte
 	Sampled bool
+}
+
+func newTraceID() [16]byte {
+	var id [16]byte
+	for id == [16]byte{} {
+		binary.BigEndian.PutUint64(id[:8], rand.Uint64())
+		binary.BigEndian.PutUint64(id[8:], rand.Uint64())
+	}
+	return id
+}
+
+func newSpanID() [8]byte {
+	var id [8]byte
+	for id == [8]byte{} {
+		binary.BigEndian.PutUint64(id[:], rand.Uint64())
+	}
+	return id
 }
