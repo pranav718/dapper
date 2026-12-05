@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	dapper "github.com/pranav718/dapple-implementation"
@@ -38,8 +39,37 @@ func main() {
 		forwardHandler("client=web", "http://"+authAddr+"/verify", client))
 	defer stopGateway()
 
-	_ = gatewayAddr
+	gatewayURL := "http://" + gatewayAddr + "/checkout"
+
+	const normalReqs = 12
+	for i := 0; i < normalReqs; i++ {
+		if err := callHTTP(context.Background(), client, http.MethodGet, gatewayURL); err != nil {
+			log.Printf("request failed: %v", err)
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	normalRate := sampler.Rate()
+
+	const spikeReqs = 240
+	var wg sync.WaitGroup
+	for g := 0; g < 12; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < spikeReqs/12; i++ {
+				if err := callHTTP(context.Background(), client, http.MethodGet, gatewayURL); err != nil {
+					log.Printf("request failed: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	spikeRate := sampler.Rate()
+
+	time.Sleep(550 * time.Millisecond)
+	recoveredRate := sampler.Rate()
 	col.Close()
+	_, _, _ = normalRate, spikeRate, recoveredRate
 }
 
 func startService(name string, tracer *dapper.Tracer, fn http.HandlerFunc) (string, func()) {
