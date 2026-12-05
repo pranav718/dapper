@@ -72,6 +72,27 @@ func SpanFromContext(ctx context.Context) (*Span, bool) {
 	return s, ok && s != nil
 }
 
+func StartSpan(ctx context.Context, name string) (context.Context, *Span) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s := &Span{
+		SpanID:    newSpanID(),
+		Name:      name,
+		StartTime: time.Now(),
+	}
+	// Head-based sampling: child spans obey the parent's decision to prevent partial traces.
+	if parent, ok := SpanContextFromContext(ctx); ok {
+		s.TraceID = parent.TraceID
+		s.ParentSpanID = parent.SpanID
+		s.Sampled = parent.Sampled
+	} else {
+		s.TraceID = newTraceID()
+		s.Sampled = true
+	}
+	return context.WithValue(ctx, spanKey, s), s
+}
+
 func newTraceID() [16]byte {
 	var id [16]byte
 	for id == [16]byte{} {
