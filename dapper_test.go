@@ -59,3 +59,33 @@ func TestStartSpanHierarchyAndAnnotations(t *testing.T) {
 		t.Fatalf("expected Finish and post-finish Annotate to be idempotent")
 	}
 }
+
+func TestChildSpanSamplingInheritance(t *testing.T) {
+	for _, sampled := range []bool{true, false} {
+		sc := SpanContext{
+			TraceID: [16]byte{1, 2, 3, 4},
+			SpanID:  [8]byte{9, 8, 7, 6},
+			Sampled: sampled,
+		}
+		ctx := WithSpanContext(context.Background(), sc)
+		childCtx, child := StartSpan(ctx, "remote-child")
+		if child.TraceID != sc.TraceID || child.ParentSpanID != sc.SpanID || child.Sampled != sampled {
+			t.Fatalf("remote child failed to inherit context: got %+v want %+v", child, sc)
+		}
+
+		child.Annotate("ignored when unsampled")
+		if sampled && len(child.Annotations) != 1 {
+			t.Fatal("expected sampled span to keep annotation")
+		}
+		if !sampled && len(child.Annotations) != 0 {
+			t.Fatal("expected unsampled span to skip annotation")
+		}
+
+		_, grandChild := StartSpan(childCtx, "grandchild")
+		if grandChild.TraceID != sc.TraceID || grandChild.ParentSpanID != child.SpanID || grandChild.Sampled != sampled {
+			t.Fatalf("grandchild failed to inherit sampling: got %+v", grandChild)
+		}
+		grandChild.Finish()
+		child.Finish()
+	}
+}
