@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -112,4 +115,32 @@ func callHTTP(ctx context.Context, client *http.Client, method, url string) erro
 	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	return nil
+}
+
+func groupTraces(spans []dapper.Span) map[[16]byte][]dapper.Span {
+	traces := make(map[[16]byte][]dapper.Span)
+	for _, s := range spans {
+		traces[s.TraceID] = append(traces[s.TraceID], s)
+	}
+	return traces
+}
+
+func printSampleTrace(traces map[[16]byte][]dapper.Span) {
+	for id, spans := range traces {
+		if len(spans) < 4 {
+			continue
+		}
+		children := make(map[[8]byte][]dapper.Span)
+		for _, s := range spans {
+			children[s.ParentSpanID] = append(children[s.ParentSpanID], s)
+		}
+		for k := range children {
+			slices.SortFunc(children[k], func(a, b dapper.Span) int {
+				return a.StartTime.Compare(b.StartTime)
+			})
+		}
+		fmt.Printf("Trace %s (%d spans)\n", hex.EncodeToString(id[:]), len(spans))
+		return
+	}
+	fmt.Println("(no complete trace captured)")
 }
