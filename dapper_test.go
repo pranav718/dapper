@@ -295,3 +295,59 @@ func TestAdaptiveSamplerThrottling(t *testing.T) {
 		t.Fatalf("expected adaptive sampler to keep burst far below 2000, sampled %d", n)
 	}
 }
+
+func TestRingCollectorNonBlockingDrops(t *testing.T) {
+	started := make(chan struct{})
+	gate := make(chan struct{})
+	var once sync.Once
+	var sink MemorySink
+
+	col := NewCollector(8, 2, 10*time.Millisecond, func(batch []Span) {
+		once.Do(func() {
+			close(started)
+			<-gate
+		})
+		sink.Record(batch)
+	})
+
+	col.Push(Span{Name: "warm-1"})
+	col.Push(Span{Name: "warm-2"})
+	<-started
+
+	donePush := make(chan struct{})
+	go func() {
+		defer close(donePush)
+		for i := 0; i < 20; i++ {
+			col.Push(Span{Name: "burst"})
+		}
+	}()
+
+	select {
+	case <-donePush:
+	case <-time.After(time.Second):
+		close(gate)
+		t.Fatal("Push blocked while sink was stalled")
+	}
+
+	if got := col.Dropped(); got != 12 {
+		close(gate)
+		t.Fatalf("expected 12 dropped spans while buffer full, got %d", got)
+	}
+
+	close(gate)
+	col.Close()
+	col.Close()
+
+	if col.Push(Span{Name: "after-close"}) {
+		t.Fatal("expected Push after Close to return false")
+	}
+	if got := col.Dropped(); got != 13 {
+		t.Fatalf("expected Dropped=13 after post-close push, got %d", got)
+	}
+	if got := col.Collected(); got != 10 {
+		t.Fatalf("expected Collected=10 (2 initial + 8 buffered), got %d", got)
+	}
+	if len(sink.Spans()) != 10 {
+		t.Fatalf("expected 10 spans in sink, got %d", len(sink.Spans()))
+	}
+}
