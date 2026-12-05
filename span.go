@@ -46,7 +46,19 @@ type ctxKey uint8
 const (
 	spanKey ctxKey = iota + 1
 	spanCtxKey
+	tracerKey
 )
+
+type Tracer struct {
+	Sampler Sampler
+}
+
+func WithTracer(ctx context.Context, t *Tracer) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, tracerKey, t)
+}
 
 func WithSpanContext(ctx context.Context, sc SpanContext) context.Context {
 	if ctx == nil {
