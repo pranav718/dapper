@@ -47,6 +47,31 @@ func NewCollector(capacity, batchSize int, flushInterval time.Duration, sink fun
 	return c
 }
 
+func (c *Collector) Push(s Span) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	if c.closed || c.count == len(c.buf) {
+		c.mu.Unlock()
+		c.dropped.Add(1)
+		return false
+	}
+	c.buf[c.tail] = s
+	c.tail = (c.tail + 1) % len(c.buf)
+	c.count++
+	wake := c.count >= c.batchSize
+	c.mu.Unlock()
+
+	if wake {
+		select {
+		case c.notify <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
 func (c *Collector) drainLoop() {
 	defer close(c.done)
 	<-c.stop
