@@ -3,6 +3,7 @@ package dapper
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -122,5 +123,52 @@ func TestHTTPHeaderRoundTrip(t *testing.T) {
 		if _, ok := Extract(h); ok {
 			t.Fatalf("case %d: expected Extract to reject invalid headers %v", i, h)
 		}
+	}
+}
+
+func TestHTTPMiddlewarePropagation(t *testing.T) {
+	var downstream Span
+	srv := httptest.NewServer(HTTPMiddleware("auth", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s, ok := SpanFromContext(r.Context())
+		if !ok {
+			t.Error("expected span in handler context")
+			return
+		}
+		downstream = *s
+		w.WriteHeader(http.StatusOK)
+	})))
+	defer srv.Close()
+
+	clientCtx := WithSpanContext(context.Background(), SpanContext{
+		TraceID: [16]byte{0x10, 0x20, 0x30, 0x40},
+		SpanID:  [8]byte{0x01, 0x02, 0x03, 0x04},
+		Sampled: false,
+	})
+	ctx, caller := StartSpan(clientCtx, "gateway GET /check")
+	defer caller.Finish()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/verify", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	Inject(ctx, req.Header)
+
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if downstream.TraceID != caller.TraceID {
+		t.Fatalf("downstream trace ID mismatch: got %x want %x", downstream.TraceID, caller.TraceID)
+	}
+	if downstream.ParentSpanID != caller.SpanID {
+		t.Fatalf("downstream parent ID mismatch: got %x want %x", downstream.ParentSpanID, caller.SpanID)
+	}
+	if downstream.Sampled {
+		t.Fatal("expected downstream span to inherit Sampled=false")
+	}
+	if downstream.Name != "auth GET /verify" {
+		t.Fatalf("unexpected downstream span name: %q", downstream.Name)
 	}
 }
