@@ -103,7 +103,32 @@ func (c *Collector) Close() {
 
 func (c *Collector) drainLoop() {
 	defer close(c.done)
-	<-c.stop
+	ticker := time.NewTicker(c.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.notify:
+			c.flushAll()
+		case <-ticker.C:
+			c.flushAll()
+		case <-c.stop:
+			c.flushAll()
+			return
+		}
+	}
+}
+
+func (c *Collector) flushAll() {
+	for {
+		batch := c.popBatch()
+		if len(batch) == 0 {
+			return
+		}
+		if c.sink != nil {
+			c.sink(batch)
+		}
+		c.collected.Add(int64(len(batch)))
+	}
 }
 
 func (c *Collector) popBatch() []Span {
